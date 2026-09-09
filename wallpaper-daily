@@ -570,6 +570,68 @@ def fetch_wallpapers(conf, groups, cli_themes, cli_sorting, offline,
     return assigned
 
 
+GROUP_ALL = '*'
+
+
+def resolve_monitors(monitors, wanted):
+    """Traduce conectores o trozos de nombre a pantallas concretas."""
+    found = []
+    for raw in wanted:
+        needle = raw.strip().lower()
+        if not needle:
+            continue
+        match = next((m for m in monitors
+                      if needle == m['connector'].lower()
+                      or needle in m['name'].lower()), None)
+        if match is None:
+            log(f"error: '{raw}' no coincide con ninguna pantalla conectada "
+                f'(mira wallpaper-daily --list-groups)')
+            sys.exit(1)
+        if match not in found:
+            found.append(match)
+    return found
+
+
+def groups_from_cli(monitors, specs):
+    """Grupos pedidos con --group; cada aparicion es un bloque compartido.
+
+    Las pantallas que no se nombren siguen recibiendo su propia imagen, asi
+    que se puede tener una escena continua en dos monitores y algo aparte en
+    el tercero.
+    """
+    grouped = set()
+    groups = []
+
+    for raw in specs:
+        members = (list(monitors) if raw == GROUP_ALL
+                   else resolve_monitors(monitors, raw.split(',')))
+        repeated = [m['connector'] for m in members if m['connector'] in grouped]
+        if repeated:
+            log(f"error: {', '.join(repeated)} aparece en dos --group a la vez")
+            sys.exit(1)
+        grouped.update(m['connector'] for m in members)
+        name = (hostname() if raw == GROUP_ALL
+                else '+'.join(m['connector'] for m in members))
+        groups.append(make_group(name, members, '', '', None))
+
+    for mon in monitors:
+        if mon['connector'] not in grouped:
+            groups.append(make_group(mon['name'], [mon], '', '', None))
+
+    return groups
+
+
+def dead_space(group):
+    """Porcentaje del bloque que no tapa ninguna pantalla del grupo.
+
+    Un grupo en L (una pantalla girada al lado de dos apaisadas) deja huecos:
+    la parte de la imagen que cae ahi no se ve en ningun sitio.
+    """
+    block = group['width'] * group['height']
+    covered = sum(m['width'] * m['height'] for m in group['monitors'])
+    return max(0.0, (block - covered) / block * 100)
+
+
 def resolve_targets(groups, wanted):
     """Traduce lo que escribio el usuario a nombres de grupo.
 
@@ -693,6 +755,19 @@ def build_parser(conf):
     parser.add_argument('--save-default', action='store_true',
                         help='guarda tema y orden indicados como los que usara el timer')
 
+    layout = parser.add_argument_group('reparto entre pantallas')
+    layout.add_argument('--group', nargs='?', const=GROUP_ALL, action='append',
+                        default=[], metavar='PANTALLAS',
+                        help='una sola imagen gigante repartida entre varias '
+                             'pantallas, para que la escena continue de una a '
+                             'otra. Sin valor agrupa todas las conectadas; con '
+                             'valor solo esas (--group DP-3,DP-4). Repetible '
+                             'para formar varios bloques. Con --save-groups se '
+                             'queda guardado para este equipo')
+    layout.add_argument('--split', action='store_true',
+                        help='lo contrario: una imagen distinta por pantalla, '
+                             'ignorando los grupos de la config')
+
     order = parser.add_argument_group('orden de resultados')
     order.add_argument('--sort', choices=['random', 'hot', 'toplist', 'views',
                                           'favorites', 'date_added'],
@@ -705,7 +780,7 @@ def build_parser(conf):
                        help=f"ventana del toplist (config: {conf['top_range']})")
 
     reserved = {'sort', 'hot', 'toplist', 'top-range', 'theme', 'shuffle',
-                'dry-run', 'list-themes', 'save-default'}
+                'dry-run', 'list-themes', 'save-default', 'group', 'split'}
     themes = parser.add_argument_group('temas definidos en la config')
     for name in sorted(conf.get('themes', {})):
         if name in reserved:
@@ -760,14 +835,32 @@ def main():
         state['monitors'] = monitors
         save_state(state)
 
-    groups = build_groups(monitors, conf)
+    if args.group and args.split:
+        log('error: --group y --split se contradicen')
+        sys.exit(1)
+
+    if args.group:
+        groups = groups_from_cli(monitors, args.group)
+    elif args.split:
+        groups = [make_group(m['name'], [m], '', '', None) for m in monitors]
+    else:
+        groups = build_groups(monitors, conf)
+
     for group in groups:
         members = ', '.join(m['connector'] for m in group['monitors'])
         log(f"grupo '{group['name']}': {members} -> bloque "
             f"{group['width']}x{group['height']}+{group['x']}+{group['y']}")
+        waste = dead_space(group)
+        if waste >= 1.0:
+            log(f'  aviso: las pantallas del grupo no cubren el bloque entero; '
+                f'un {waste:.0f}% de la imagen cae en el hueco y no se vera')
 
     if args.save_groups:
-        if args.save_groups == 'single':
+        if args.group:
+            specs = [{'name': g['name'], 'ratios': '', 'query': '',
+                      'connectors': [m['connector'] for m in g['monitors']]}
+                     for g in groups]
+        elif args.save_groups == 'single':
             specs = [{'name': hostname(), 'ratios': '', 'query': '',
                       'connectors': [m['connector'] for m in monitors]}]
         else:

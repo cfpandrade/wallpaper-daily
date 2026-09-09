@@ -18,8 +18,10 @@ unrelated images side by side.
   portrait ratios instead of cropping a landscape image down to a sliver.
 - **Per-machine config.** A `hosts` section keyed by hostname keeps one config
   usable on a laptop and a desk with different connectors.
-- **Monitor groups.** Any set of connectors can share one stretched image;
-  connectors not listed form their own single-screen group.
+- **Monitor groups.** Any set of connectors can share one stretched image, so
+  the scene continues from one screen to the next; connectors not listed form
+  their own single-screen group. `--group` builds a block for one run without
+  touching the config.
 - **Combinable themes.** Every key under `themes` becomes a command line flag,
   so `--dark --space` searches for both at once.
 - **Theme pools.** Each run picks a random entry from the pool, per group, so
@@ -60,6 +62,9 @@ wallpaper-daily                  # rotate every group now
 wallpaper-daily --dry-run        # show what would be applied
 wallpaper-daily --list-groups    # show detected monitors and groups
 wallpaper-daily --save-groups    # bind this machine's monitors to one image
+wallpaper-daily --group          # one giant continuous image across all screens
+wallpaper-daily --group DP-3,DP-4  # ...across those two only
+wallpaper-daily --split          # one image per screen, ignoring config groups
 wallpaper-daily --list-themes    # show configured themes
 wallpaper-daily --dark --space   # combine two themes for this run
 wallpaper-daily --only tv        # rotate a single screen or group
@@ -121,6 +126,27 @@ To generate that block for the machine you are sitting at:
 wallpaper-daily --save-groups         # all monitors share one image
 wallpaper-daily --save-groups split   # one image per monitor
 ```
+
+### One image across several screens
+
+A group receives a single image fitted to the whole block, so the scene runs
+across its monitors instead of repeating. `--group` does that for one run:
+
+```bash
+wallpaper-daily --group                # every connected screen, one image
+wallpaper-daily --group DP-3,DP-4      # those two share an image
+wallpaper-daily --group DP-3,DP-4 --group HDMI-1   # two separate blocks
+wallpaper-daily --group DP-3,DP-4 --save-groups    # keep it for this machine
+wallpaper-daily --split                # back to one image per screen
+```
+
+Screens left out of every `--group` keep their own image. Two caveats:
+
+- The search runs at the block's full size, so a wide group has a much thinner
+  pool than a single monitor. `--list-groups` shows the block and its ratios.
+- If the group's monitors do not fill their bounding box — a rotated panel next
+  to two landscape ones, say — the image still covers the box and the part
+  falling in the gap is never visible. The run warns with the percentage lost.
 
 ### Finding connectors
 
